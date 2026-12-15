@@ -6,24 +6,25 @@ import pandas as pd
 
 KEY = os.environ["JQUANTS_API_KEY"]
 HEAD = {"x-api-key": KEY}
-URL = "https://api.jquants.com/v2/equities/bars/daily"
+BARS = "https://api.jquants.com/v2/equities/bars/daily"
+MASTER = "https://api.jquants.com/v2/equities/master"
 
 
-def get_day(d):
+def fetch_all(url, base_params):
     rows, pk = [], None
     while True:
-        params = {"date": d.strftime("%Y%m%d")}
+        params = dict(base_params)
         if pk:
             params["pagination_key"] = pk
         r = None
         for _ in range(5):
-            r = requests.get(URL, headers=HEAD, params=params, timeout=60)
+            r = requests.get(url, headers=HEAD, params=params, timeout=60)
             if r.status_code == 429:
                 time.sleep(15)
                 continue
             break
         if r.status_code != 200:
-            print(d, r.status_code, r.text[:200], flush=True)
+            print(url, base_params, r.status_code, r.text[:200], flush=True)
             return rows
         j = r.json()
         rows += j.get("data", [])
@@ -33,65 +34,51 @@ def get_day(d):
             return rows
 
 
+master = pd.DataFrame(fetch_all(MASTER, {}))
+print("master", len(master), flush=True)
+
 today = dt.date.today()
 all_rows = []
-days_ok = 0
 for n in range(0, 380):
     d = today - dt.timedelta(days=n)
     if d.weekday() >= 5:
         continue
-    rows = get_day(d)
-    if rows:
-        days_ok += 1
-        all_rows += rows
+    rows = fetch_all(BARS, {"date": d.strftime("%Y%m%d")})
+    all_rows += rows
     print(d, len(rows), flush=True)
 
 df = pd.DataFrame(all_rows)[["Date", "Code", "AdjH", "AdjC", "AdjVo", "Va"]]
 df["Date"] = pd.to_datetime(df["Date"])
-df = df.sort_values(["Code", "Date"])
-latest = df["Date"].max()
+df = df.drop_duplicates(["Date", "Code"])
 
-g = df.groupby("Code")
-df["prev_close"] = g["AdjC"].shift(1)
-df["hi_prev"] = g["AdjH"].transform(
-    lambda s: s.shift(1).rolling(250, min_periods=120).max())
-df["vo_avg"] = g["AdjVo"].transform(lambda s: s.shift(1).rolling(20).mean())
-df["va_avg"] = g["Va"].transform(lambda s: s.shift(1).rolling(20).mean())
+H = df.pivot(index="Date", columns="Code", values="AdjH").sort_index()
+C = df.pivot(index="Date", columns="Code", values="AdjC").sort_index()
+V = df.pivot(index="Date", columns="Code", values="AdjVo").sort_index()
+A = df.pivot(index="Date", columns="Code", values="Va").sort_index()
+latest = H.index[-1]
 
-t = df[df["Date"] == latest].copy()
-t["chg"] = (t["AdjC"] / t["prev_close"] - 1) * 100
-t["vol_ratio"] = t["AdjVo"] / t["vo_avg"]
-t["new_high"] = t["AdjH"] >= t["hi_prev"]
-t["turnover"] = t["va_avg"] / 1e8
-t = t[t["turnover"] >= 1.0]
+close = C.iloc[-1]
+out = pd.DataFrame({
+    "p": close,
+    "g": (C.iloc[-1] / C.iloc[-2] - 1) * 100,
+    "v": V.iloc[-1] / V.iloc[-21:-1].mean(),
+    "t": A.iloc[-21:-1].mean() / 1e8,
+    "r5": (C.iloc[-1] / C.iloc[-6] - 1) * 100,
+    "r20": (C.iloc[-1] / C.iloc[-21] - 1) * 100,
+})
+hd = pd.Series(0, index=H.columns)
+for n in (20, 60, 120, 250):
+    hd[H.iloc[-1] >= H.iloc[-(n + 1):-1].max()] = n
+out["h"] = hd
+out = out[out["p"].notna() & (out["t"] >= 0.3)]
 
-pick = t[t["new_high"] & (t["chg"] > 0) & (t["vol_ratio"] >= 2)]
-pick = pick.sort_values("vol_ratio", ascending=False)
-highs = t[t["new_high"]].sort_values("turnover", ascending=False)
+m = master.drop_duplicates("Code").set_index("Code")
+out["n"] = out.index.map(m["CoName"])
+out["s"] = out.index.map(m["S33Nm"])
+out["m"] = out.index.map(m["MktNm"])
+out["c"] = [x[:4] for x in out.index]
 
-
-def table(x, n):
-    out = ["| コード | 終値 | 前日比% | 出来高倍率 | 売買代金(億) |",
-           "|---|---|---|---|---|"]
-    for _, r in x.head(n).iterrows():
-        out.append(f"| {r.Code[:4]} | {r.AdjC:.0f} | {r.chg:+.1f} | "
-                   f"{r.vol_ratio:.1f} | {r.turnover:.1f} |")
-    return out
-
-
-lines = [
-    f"# スクリーニング結果 {latest.date()}",
-    "",
-    f"取得できた営業日数: {days_ok}",
-    f"対象 {len(t)} 銘柄（20日平均売買代金1億円以上）",
-    "",
-    f"## 新高値 かつ 前日比プラス かつ 出来高2倍以上（{len(pick)}銘柄）",
-    "",
-] + table(pick, 50) + [
-    "",
-    f"## 1年来高値更新（売買代金の大きい順・上位30／全{len(highs)}銘柄）",
-    "",
-] + table(highs, 30)
-
-open("results.md", "w", encoding="utf-8").write("\n".join(lines))
-print("\n".join(lines[:12]))
+js = out.round(2).to_json(orient="records", force_ascii=False)
+open("data.json", "w", encoding="utf-8").write(
+    '{"date":"%s","rows":%s}' % (latest.date(), js))
+print("rows", len(out), latest.date())
