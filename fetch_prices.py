@@ -1,6 +1,8 @@
+import json
 import os
 import time
 import datetime as dt
+import numpy as np
 import requests
 import pandas as pd
 
@@ -47,17 +49,31 @@ for n in range(0, 380):
     all_rows += rows
     print(d, len(rows), flush=True)
 
-df = pd.DataFrame(all_rows)[["Date", "Code", "AdjH", "AdjC", "AdjVo", "Va"]]
+df = pd.DataFrame(all_rows)[["Date", "Code", "AdjH", "AdjL", "AdjC", "AdjVo", "Va"]]
 df["Date"] = pd.to_datetime(df["Date"])
 df = df.drop_duplicates(["Date", "Code"])
 
-H = df.pivot(index="Date", columns="Code", values="AdjH").sort_index()
-C = df.pivot(index="Date", columns="Code", values="AdjC").sort_index()
-V = df.pivot(index="Date", columns="Code", values="AdjVo").sort_index()
-A = df.pivot(index="Date", columns="Code", values="Va").sort_index()
-latest = H.index[-1]
 
+def pv(col):
+    return df.pivot(index="Date", columns="Code", values=col).sort_index()
+
+
+H, L, C, V, A = pv("AdjH"), pv("AdjL"), pv("AdjC"), pv("AdjVo"), pv("Va")
+latest = H.index[-1]
 close = C.iloc[-1]
+ma25 = C.rolling(25).mean()
+
+
+def hi_flag(n):
+    return H >= H.shift(1).rolling(n, min_periods=int(n * 0.6)).max()
+
+
+def since(flag):
+    base = np.arange(len(flag))[:, None] * np.ones((1, flag.shape[1]))
+    pos = pd.DataFrame(base, index=flag.index, columns=flag.columns).where(flag)
+    return (len(flag) - 1) - pos.ffill().iloc[-1]
+
+
 out = pd.DataFrame({
     "p": close,
     "g": (C.iloc[-1] / C.iloc[-2] - 1) * 100,
@@ -65,6 +81,15 @@ out = pd.DataFrame({
     "t": A.iloc[-21:-1].mean() / 1e8,
     "r5": (C.iloc[-1] / C.iloc[-6] - 1) * 100,
     "r20": (C.iloc[-1] / C.iloc[-21] - 1) * 100,
+    "dd": (close / H.iloc[-250:].max() - 1) * 100,
+    "bu": (H.iloc[:-1] < H.iloc[-1]).iloc[::-1].astype(int).cumprod().sum(),
+    "s20": since(hi_flag(20)),
+    "s60": since(hi_flag(60)),
+    "s120": since(hi_flag(120)),
+    "s250": since(hi_flag(250)),
+    "sl": since(L <= L.shift(1).rolling(60, min_periods=40).min()).fillna(999),
+    "x25": since((C > ma25) & (C.shift(1) <= ma25.shift(1))),
+    "m25": (close / ma25.iloc[-1] - 1) * 100,
 })
 hd = pd.Series(0, index=H.columns)
 for n in (20, 60, 120, 250):
@@ -78,7 +103,31 @@ out["s"] = out.index.map(m["S33Nm"])
 out["m"] = out.index.map(m["MktNm"])
 out["c"] = [x[:4] for x in out.index]
 
-js = out.round(2).to_json(orient="records", force_ascii=False)
-open("data.json", "w", encoding="utf-8").write(
-    '{"date":"%s","rows":%s}' % (latest.date(), js))
+sec = out["s"].dropna()
+ret = C[sec.index].pct_change()
+grp = ret.T.groupby(sec).mean().T
+
+
+def sret(k):
+    return ((1 + grp.iloc[-k:].fillna(0)).prod() - 1) * 100
+
+
+tbl = pd.DataFrame({"r1": sret(1), "r5": sret(5), "r20": sret(20)})
+va = A[sec.index].T.groupby(sec).sum().T
+tbl["va"] = va.iloc[-1] / va.iloc[-21:-1].mean()
+tbl["n"] = sec.value_counts()
+tbl.index.name = "s"
+idx = ((1 + grp.iloc[-60:].fillna(0)).cumprod() * 100).round(1)
+
+payload = {
+    "date": str(latest.date()),
+    "rows": json.loads(out.round(2).to_json(orient="records", force_ascii=False)),
+    "sectors": json.loads(tbl.round(2).reset_index().to_json(orient="records", force_ascii=False)),
+    "series": {
+        "dates": [d.strftime("%m/%d") for d in idx.index],
+        "data": {k: [float(v) for v in idx[k]] for k in idx.columns},
+    },
+}
+with open("data.json", "w", encoding="utf-8") as f:
+    json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
 print("rows", len(out), latest.date())
