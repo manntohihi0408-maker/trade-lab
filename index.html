@@ -9,6 +9,9 @@
 @media(prefers-color-scheme:dark){:root{--bg:#111;--fg:#eee;--mut:#999;--bd:#333}}
 body{margin:0;padding:12px;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,sans-serif}
 h1{font-size:18px;margin:0 0 8px}
+.tabs{display:flex;gap:8px;margin-bottom:10px}
+.tabs button{flex:1;padding:8px;font-size:15px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--fg)}
+.tabs button.on{background:#2563eb;color:#fff;border-color:#2563eb}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 label{display:block;font-size:12px;color:var(--mut)}
 input,select{width:100%;box-sizing:border-box;padding:6px;font-size:16px;background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:6px}
@@ -19,23 +22,39 @@ table{border-collapse:collapse;width:100%;white-space:nowrap}
 th,td{border-bottom:1px solid var(--bd);padding:4px 6px;text-align:right}
 th{position:sticky;top:0;background:var(--bg)}
 td:nth-child(1),td:nth-child(2),td:nth-child(3),th:nth-child(1),th:nth-child(2),th:nth-child(3){text-align:left}
+#t2 td:nth-child(2),#t2 th:nth-child(2),#t2 td:nth-child(3),#t2 th:nth-child(3){text-align:right}
 .up{color:var(--up)}.dn{color:var(--dn)}
 a{color:inherit}
+.note{font-size:12px;color:var(--mut);margin-top:8px}
+#legend{font-size:12px;margin-top:4px}
+#legend span.i{margin-right:10px;white-space:nowrap}
+tr.pick td:first-child{font-weight:600}
 </style>
 </head>
 <body>
 <h1>スクリーナー <span id="date" style="font-size:12px;color:var(--mut)"></span></h1>
+<div class="tabs"><button id="b1" class="on">スクリーナー</button><button id="b2">業種の資金フロー</button></div>
+
+<div id="v1">
 <div class="grid">
-<div><label>新高値（以上の期間）</label>
+<div><label>今日の新高値（期間）</label>
 <select id="hd"><option value="0">指定なし</option><option value="20">20日</option><option value="60">60日</option><option value="120">120日</option><option value="250" selected>250日（1年）</option></select></div>
 <div><label>出来高倍率（20日平均比）以上</label><input id="vr" type="number" inputmode="decimal" value="2"></div>
+<div><label>高値更新の種類</label>
+<select id="sk"><option value="20">20日高値</option><option value="60">60日高値</option><option value="120">120日高値</option><option value="250" selected>250日高値</option></select></div>
+<div><label>◯営業日以内に更新した</label><input id="sd" type="number" inputmode="decimal" placeholder="例: 10"></div>
+<div><label>高値からの下落率% 以内</label><input id="ddmax" type="number" inputmode="decimal" placeholder="例: 10"></div>
+<div><label>今日が◯営業日ぶりの高値以上</label><input id="bu" type="number" inputmode="decimal" placeholder="例: 60"></div>
 <div><label>前日比% 以上</label><input id="gmin" type="number" inputmode="decimal" value="0"></div>
 <div><label>前日比% 以下</label><input id="gmax" type="number" inputmode="decimal"></div>
 <div><label>売買代金(億・20日平均) 以上</label><input id="tmin" type="number" inputmode="decimal" value="1"></div>
 <div><label>5日騰落率% 以上</label><input id="r5min" type="number" inputmode="decimal"></div>
+<div><label>60日安値の更新から◯営業日以上</label><input id="slmin" type="number" inputmode="decimal" placeholder="例: 10"></div>
+<div><label>25日線の上抜けから◯営業日以内</label><input id="xmax" type="number" inputmode="decimal" placeholder="例: 5"></div>
+<div><label>25日線乖離% 以下</label><input id="m25max" type="number" inputmode="decimal" placeholder="例: 10"></div>
 <div><label>業種</label><select id="sec"></select></div>
 <div><label>並び替え</label>
-<select id="sort"><option value="v">出来高倍率</option><option value="g">前日比</option><option value="t">売買代金</option><option value="r5">5日騰落率</option><option value="r20">20日騰落率</option></select></div>
+<select id="sort"><option value="v">出来高倍率</option><option value="g">前日比</option><option value="t">売買代金</option><option value="r5">5日騰落率</option><option value="r20">20日騰落率</option><option value="dd">高値からの下落率（浅い順）</option></select></div>
 </div>
 <div class="row">
 <label><input class="mk" type="checkbox" value="プライム" checked>プライム</label>
@@ -44,10 +63,25 @@ a{color:inherit}
 </div>
 <div id="cnt"></div>
 <div class="wrap"><table>
-<thead><tr><th>コード</th><th>銘柄</th><th>業種</th><th>終値</th><th>前日比</th><th>出来高倍</th><th>代金億</th><th>5日</th><th>20日</th><th>高値日数</th></tr></thead>
+<thead><tr><th>コード</th><th>銘柄</th><th>業種</th><th>終値</th><th>前日比</th><th>出来高倍</th><th>代金億</th><th>5日</th><th>20日</th><th>高値後日数</th><th>下落%</th><th>25乖離</th></tr></thead>
 <tbody id="body"></tbody></table></div>
+<div class="note">高値後日数＝選んだ種類の高値を最後に更新してからの営業日数（0なら今日）。下落%は250日高値からの距離。</div>
+</div>
+
+<div id="v2" hidden>
+<div class="grid"><div><label>並び替え</label>
+<select id="ssort"><option value="r5">5日</option><option value="r1">1日</option><option value="r20">20日</option><option value="va">売買代金比</option></select></div></div>
+<div id="chart"></div>
+<div id="legend"></div>
+<div class="wrap"><table id="t2">
+<thead><tr><th>業種（タップでグラフ）</th><th>1日</th><th>5日</th><th>20日</th><th>代金比</th><th>銘柄数</th></tr></thead>
+<tbody id="sbody"></tbody></table></div>
+<div class="note">業種の騰落率は、売買代金0.3億円以上の銘柄の単純平均です。代金比＝今日の売買代金合計÷20日平均。1より大きいほど資金が集まっています。グラフは60日間の推移（開始時を100）で、最大8業種まで重ねられます。</div>
+</div>
+
 <script>
-let D=[];
+let D=[],SEC=[],SER={dates:[],data:{}},sel=[];
+const COL=["#e11d48","#2563eb","#16a34a","#d97706","#7c3aed","#0891b2","#db2777","#65a30d"];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const num=id=>{const v=$(id).value;return v===""?null:Number(v)};
@@ -55,24 +89,63 @@ const ge=(v,m)=>m==null||(v!=null&&v>=m);
 const le=(v,m)=>m==null||(v!=null&&v<=m);
 const cls=v=>v>0?"up":v<0?"dn":"";
 const f=(v,d=1)=>v==null?"-":v.toFixed(d);
+function show(n){$("v1").hidden=n!==1;$("v2").hidden=n!==2;$("b1").className=n===1?"on":"";$("b2").className=n===2?"on":""}
+$("b1").onclick=()=>show(1);$("b2").onclick=()=>show(2);
 fetch("data.json").then(r=>r.json()).then(j=>{
-  D=j.rows;$("date").textContent=j.date;
+  D=j.rows;SEC=j.sectors||[];SER=j.series||SER;$("date").textContent=j.date;
   const secs=[...new Set(D.map(x=>x.s).filter(Boolean))].sort();
   $("sec").innerHTML='<option value="">すべて</option>'+secs.map(s=>"<option>"+esc(s)+"</option>").join("");
-  run();
+  sel=[...SEC].sort((a,b)=>b.r20-a.r20).slice(0,5).map(x=>x.s);
+  run();runSec();
 }).catch(e=>{$("cnt").textContent="データ読み込み失敗: "+e});
 function run(){
   const hd=Number($("hd").value),vr=num("vr"),gmin=num("gmin"),gmax=num("gmax"),tmin=num("tmin"),r5=num("r5min");
+  const sk=$("sk").value,sd=num("sd"),dd=num("ddmax"),bu=num("bu"),sl=num("slmin"),xm=num("xmax"),m25=num("m25max");
   const mk=[...document.querySelectorAll(".mk:checked")].map(x=>x.value);
-  const sec=$("sec").value,key=$("sort").value;
-  const a=D.filter(x=>x.h>=hd&&ge(x.v,vr)&&ge(x.g,gmin)&&le(x.g,gmax)&&ge(x.t,tmin)&&ge(x.r5,r5)&&mk.includes(x.m)&&(!sec||x.s===sec));
+  const sec=$("sec").value,key=$("sort").value,sk2="s"+sk;
+  const a=D.filter(x=>x.h>=hd&&ge(x.v,vr)&&ge(x.g,gmin)&&le(x.g,gmax)&&ge(x.t,tmin)&&ge(x.r5,r5)&&mk.includes(x.m)&&(!sec||x.s===sec)
+    &&(sd==null||(x[sk2]!=null&&x[sk2]<=sd))&&(dd==null||(x.dd!=null&&x.dd>=-dd))&&ge(x.bu,bu)&&ge(x.sl,sl)
+    &&(xm==null||(x.x25!=null&&x.x25<=xm))&&(m25==null||(x.m25!=null&&x.m25<=m25)));
   a.sort((p,q)=>(q[key]??-1e9)-(p[key]??-1e9));
   $("cnt").textContent=a.length+"銘柄"+(a.length>200?"（上位200件を表示）":"");
   $("body").innerHTML=a.slice(0,200).map(x=>
-    "<tr><td><a href='https://kabutan.jp/stock/?code="+esc(x.c)+"' target='_blank'>"+esc(x.c)+"</a></td><td>"+esc(x.n)+"</td><td>"+esc(x.s)+"</td><td>"+f(x.p,0)+"</td><td class='"+cls(x.g)+"'>"+f(x.g)+"%</td><td>"+f(x.v)+"</td><td>"+f(x.t)+"</td><td class='"+cls(x.r5)+"'>"+f(x.r5)+"%</td><td class='"+cls(x.r20)+"'>"+f(x.r20)+"%</td><td>"+(x.h||"-")+"</td></tr>").join("");
+    "<tr><td><a href='https://kabutan.jp/stock/?code="+esc(x.c)+"' target='_blank'>"+esc(x.c)+"</a></td><td>"+esc(x.n)+"</td><td>"+esc(x.s)+"</td><td>"+f(x.p,0)+"</td><td class='"+cls(x.g)+"'>"+f(x.g)+"%</td><td>"+f(x.v)+"</td><td>"+f(x.t)+"</td><td class='"+cls(x.r5)+"'>"+f(x.r5)+"%</td><td class='"+cls(x.r20)+"'>"+f(x.r20)+"%</td><td>"+(x[sk2]==null?"-":x[sk2])+"</td><td>"+f(x.dd)+"%</td><td>"+f(x.m25)+"%</td></tr>").join("");
 }
-document.addEventListener("input",run);
-document.addEventListener("change",run);
+function heat(v,mx){if(v==null)return"";const a=Math.min(Math.abs(v)/mx,1)*0.4;return v>=0?"background:rgba(192,57,43,"+a+")":"background:rgba(37,99,235,"+a+")"}
+function runSec(){
+  const key=$("ssort").value;
+  const a=[...SEC].sort((p,q)=>(q[key]??-1e9)-(p[key]??-1e9));
+  const m1=Math.max(...a.map(x=>Math.abs(x.r1)),0.1),m5=Math.max(...a.map(x=>Math.abs(x.r5)),0.1),m20=Math.max(...a.map(x=>Math.abs(x.r20)),0.1);
+  $("sbody").innerHTML=a.map(x=>
+    "<tr data-s=\""+esc(x.s)+"\""+(sel.includes(x.s)?" class='pick'":"")+"><td>"+esc(x.s)+"</td><td style='"+heat(x.r1,m1)+"'>"+f(x.r1)+"%</td><td style='"+heat(x.r5,m5)+"'>"+f(x.r5)+"%</td><td style='"+heat(x.r20,m20)+"'>"+f(x.r20)+"%</td><td>"+f(x.va,2)+"</td><td>"+x.n+"</td></tr>").join("");
+  chart();
+}
+$("sbody").addEventListener("click",e=>{
+  const tr=e.target.closest("tr");if(!tr)return;
+  const s=tr.getAttribute("data-s");
+  if(sel.includes(s))sel=sel.filter(k=>k!==s);else if(sel.length<8)sel.push(s);
+  runSec();
+});
+function chart(){
+  const el=$("chart"),lg=$("legend");
+  const ks=sel.filter(k=>SER.data[k]);
+  if(!ks.length){el.innerHTML="";lg.innerHTML="";return}
+  const ds=SER.dates,all=ks.flatMap(k=>SER.data[k]);
+  const mn=Math.min(...all),mx=Math.max(...all),W=360,H=170,P=28,n=ds.length;
+  const X=i=>P+i*(W-2*P)/Math.max(n-1,1),Y=v=>H-P-(v-mn)*(H-2*P)/((mx-mn)||1);
+  let s='<svg viewBox="0 0 '+W+' '+H+'" width="100%" style="color:var(--mut)">';
+  if(mn<=100&&100<=mx)s+='<line x1="'+P+'" y1="'+Y(100)+'" x2="'+(W-P)+'" y2="'+Y(100)+'" stroke="currentColor" stroke-dasharray="3 3" opacity=".5"/>';
+  ks.forEach((k,i)=>{s+='<polyline fill="none" stroke="'+COL[i%COL.length]+'" stroke-width="2" points="'+SER.data[k].map((v,j)=>X(j).toFixed(1)+","+Y(v).toFixed(1)).join(" ")+'"/>'});
+  s+='<text x="2" y="'+(P-6)+'" font-size="11" fill="currentColor">'+mx.toFixed(0)+'</text>';
+  s+='<text x="2" y="'+(H-P)+'" font-size="11" fill="currentColor">'+mn.toFixed(0)+'</text>';
+  s+='<text x="'+P+'" y="'+(H-8)+'" font-size="11" fill="currentColor">'+esc(ds[0])+'</text>';
+  s+='<text x="'+(W-P)+'" y="'+(H-8)+'" font-size="11" fill="currentColor" text-anchor="end">'+esc(ds[n-1])+'</text></svg>';
+  el.innerHTML=s;
+  lg.innerHTML=ks.map((k,i)=>"<span class='i'><span style='color:"+COL[i%COL.length]+"'>■</span> "+esc(k)+" "+SER.data[k][n-1].toFixed(1)+"</span>").join("");
+}
+$("ssort").addEventListener("change",runSec);
+document.addEventListener("input",e=>{if(e.target.id!=="ssort")run()});
+document.addEventListener("change",e=>{if(e.target.id!=="ssort")run()});
 </script>
 </body>
 </html>
