@@ -131,3 +131,9 @@ payload = {
 with open("data.json", "w", encoding="utf-8") as f:
     json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
 print("rows", len(out), latest.date())
+
+rg5 = ((H.iloc[-5:].max() - L.iloc[-5:].min()) / close * 100).reindex(out.index)
+for row, w in zip(payload["rows"], rg5):
+    row["w5"] = None if pd.isna(w) else round(float(w), 2)
+with open("data.json", "w", encoding="utf-8") as f:
+    json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
