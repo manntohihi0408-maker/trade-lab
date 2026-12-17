@@ -52,6 +52,7 @@ tr.pick td:first-child{font-weight:600}
 <div><label>60日安値の更新から◯営業日以上</label><input id="slmin" type="number" inputmode="decimal" placeholder="例: 10"></div>
 <div><label>25日線の上抜けから◯営業日以内</label><input id="xmax" type="number" inputmode="decimal" placeholder="例: 5"></div>
 <div><label>25日線乖離% 以下</label><input id="m25max" type="number" inputmode="decimal" placeholder="例: 10"></div>
+<div><label>直近5日の値幅% 以上（TOB張り付き除外）</label><input id="w5" type="number" inputmode="decimal" value="2"></div>
 <div><label>業種</label><select id="sec"></select></div>
 <div><label>並び替え</label>
 <select id="sort"><option value="v">出来高倍率</option><option value="g">前日比</option><option value="t">売買代金</option><option value="r5">5日騰落率</option><option value="r20">20日騰落率</option><option value="dd">高値からの下落率（浅い順）</option></select></div>
@@ -63,9 +64,9 @@ tr.pick td:first-child{font-weight:600}
 </div>
 <div id="cnt"></div>
 <div class="wrap"><table>
-<thead><tr><th>コード</th><th>銘柄</th><th>業種</th><th>終値</th><th>前日比</th><th>出来高倍</th><th>代金億</th><th>5日</th><th>20日</th><th>高値後日数</th><th>下落%</th><th>25乖離</th></tr></thead>
+<thead><tr><th>コード</th><th>銘柄</th><th>業種</th><th>終値</th><th>前日比</th><th>出来高倍</th><th>代金億</th><th>5日</th><th>20日</th><th>高値後日数</th><th>下落%</th><th>25乖離</th><th>5日値幅</th></tr></thead>
 <tbody id="body"></tbody></table></div>
-<div class="note">高値後日数＝選んだ種類の高値を最後に更新してからの営業日数（0なら今日）。下落%は250日高値からの距離。</div>
+<div class="note">高値後日数＝選んだ種類の高値を最後に更新してからの営業日数（0なら今日）。下落%は250日高値からの距離。5日値幅＝直近5営業日の（最高値−最安値）÷終値。TOBで買付価格に張り付いた銘柄はほぼ0になります。TOB発表の直後は見分けられません。</div>
 </div>
 
 <div id="v2" hidden>
@@ -99,17 +100,17 @@ fetch("data.json").then(r=>r.json()).then(j=>{
   run();runSec();
 }).catch(e=>{$("cnt").textContent="データ読み込み失敗: "+e});
 function run(){
-  const hd=Number($("hd").value),vr=num("vr"),gmin=num("gmin"),gmax=num("gmax"),tmin=num("tmin"),r5=num("r5min");
+  const hd=Number($("hd").value),vr=num("vr"),gmin=num("gmin"),gmax=num("gmax"),tmin=num("tmin"),r5=num("r5min"),w5=num("w5");
   const sk=$("sk").value,sd=num("sd"),dd=num("ddmax"),bu=num("bu"),sl=num("slmin"),xm=num("xmax"),m25=num("m25max");
   const mk=[...document.querySelectorAll(".mk:checked")].map(x=>x.value);
   const sec=$("sec").value,key=$("sort").value,sk2="s"+sk;
-  const a=D.filter(x=>x.h>=hd&&ge(x.v,vr)&&ge(x.g,gmin)&&le(x.g,gmax)&&ge(x.t,tmin)&&ge(x.r5,r5)&&mk.includes(x.m)&&(!sec||x.s===sec)
+  const a=D.filter(x=>x.h>=hd&&ge(x.v,vr)&&ge(x.g,gmin)&&le(x.g,gmax)&&ge(x.t,tmin)&&ge(x.r5,r5)&&ge(x.w5,w5)&&mk.includes(x.m)&&(!sec||x.s===sec)
     &&(sd==null||(x[sk2]!=null&&x[sk2]<=sd))&&(dd==null||(x.dd!=null&&x.dd>=-dd))&&ge(x.bu,bu)&&ge(x.sl,sl)
     &&(xm==null||(x.x25!=null&&x.x25<=xm))&&(m25==null||(x.m25!=null&&x.m25<=m25)));
   a.sort((p,q)=>(q[key]??-1e9)-(p[key]??-1e9));
   $("cnt").textContent=a.length+"銘柄"+(a.length>200?"（上位200件を表示）":"");
   $("body").innerHTML=a.slice(0,200).map(x=>
-    "<tr><td><a href='https://kabutan.jp/stock/?code="+esc(x.c)+"' target='_blank'>"+esc(x.c)+"</a></td><td>"+esc(x.n)+"</td><td>"+esc(x.s)+"</td><td>"+f(x.p,0)+"</td><td class='"+cls(x.g)+"'>"+f(x.g)+"%</td><td>"+f(x.v)+"</td><td>"+f(x.t)+"</td><td class='"+cls(x.r5)+"'>"+f(x.r5)+"%</td><td class='"+cls(x.r20)+"'>"+f(x.r20)+"%</td><td>"+(x[sk2]==null?"-":x[sk2])+"</td><td>"+f(x.dd)+"%</td><td>"+f(x.m25)+"%</td></tr>").join("");
+    "<tr><td><a href='https://kabutan.jp/stock/?code="+esc(x.c)+"' target='_blank'>"+esc(x.c)+"</a></td><td>"+esc(x.n)+"</td><td>"+esc(x.s)+"</td><td>"+f(x.p,0)+"</td><td class='"+cls(x.g)+"'>"+f(x.g)+"%</td><td>"+f(x.v)+"</td><td>"+f(x.t)+"</td><td class='"+cls(x.r5)+"'>"+f(x.r5)+"%</td><td class='"+cls(x.r20)+"'>"+f(x.r20)+"%</td><td>"+(x[sk2]==null?"-":x[sk2])+"</td><td>"+f(x.dd)+"%</td><td>"+f(x.m25)+"%</td><td>"+f(x.w5)+"%</td></tr>").join("");
 }
 function heat(v,mx){if(v==null)return"";const a=Math.min(Math.abs(v)/mx,1)*0.4;return v>=0?"background:rgba(192,57,43,"+a+")":"background:rgba(37,99,235,"+a+")"}
 function runSec(){
