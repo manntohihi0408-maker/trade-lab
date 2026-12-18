@@ -137,3 +137,45 @@ for row, w in zip(payload["rows"], rg5):
     row["w5"] = None if pd.isna(w) else round(float(w), 2)
 with open("data.json", "w", encoding="utf-8") as f:
     json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
+
+try:
+    FIN = "https://api.jquants.com/v2/fins/summary"
+    EDATE = "https://api.jquants.com/v2/fins/earnings-date"
+    cc = C.iloc[-60:][out.index]
+    dates = [x.strftime("%Y-%m-%d") for x in cc.index]
+    closes = {}
+    for code5 in cc.columns:
+        closes[code5[:4]] = [None if pd.isna(v) else round(float(v), 1)
+                             for v in cc[code5]]
+    wanted = set(closes)
+    ev = {}
+    shown = False
+    for day in cc.index:
+        rows = fetch_all(FIN, {"date": day.strftime("%Y%m%d")})
+        if rows and not shown:
+            print("fins sample", rows[0], flush=True)
+            shown = True
+        for r in rows:
+            code = str(r.get("Code", ""))[:4]
+            if code not in wanted:
+                continue
+            item = [day.strftime("%Y-%m-%d"), str(r.get("DocType") or "決算・財務開示")]
+            if item not in ev.setdefault(code, []):
+                ev[code].append(item)
+        print("fins", day.date(), len(rows), flush=True)
+    up = {}
+    for n in range(0, 21):
+        day = today + dt.timedelta(days=n)
+        if day.weekday() >= 5:
+            continue
+        rows = fetch_all(EDATE, {"scheduled_date": day.strftime("%Y%m%d")})
+        for r in rows:
+            code = str(r.get("Code", ""))[:4]
+            if code in wanted:
+                up[code] = day.strftime("%Y-%m-%d")
+    with open("charts.json", "w", encoding="utf-8") as f:
+        json.dump({"d": dates, "c": closes, "ev": ev, "up": up}, f,
+                  ensure_ascii=False, separators=(",", ":"))
+    print("charts", len(closes), len(ev), len(up), flush=True)
+except Exception as e:
+    print("charts failed", e, flush=True)
