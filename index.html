@@ -29,6 +29,13 @@ a{color:inherit}
 #legend{font-size:12px;margin-top:4px}
 #legend span.i{margin-right:10px;white-space:nowrap}
 tr.pick td:first-child{font-weight:600}
+tr[data-c]{cursor:pointer}
+tr.dt td{background:rgba(127,127,127,.07);white-space:normal}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.card{border:1px solid var(--bd);border-radius:8px;padding:6px;min-width:0}
+.card .h{display:flex;justify-content:space-between;font-size:13px}
+.card .nm{font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lg{font-size:11px;color:var(--mut)}
 </style>
 </head>
 <body>
@@ -37,6 +44,9 @@ tr.pick td:first-child{font-weight:600}
 
 <div id="v1">
 <div class="grid">
+<div><label>表示</label><select id="vw"><option value="t">表（行タップでチャート）</option><option value="c">チャート一覧（上位40）</option></select></div>
+<div><label>並び替え</label>
+<select id="sort"><option value="v">出来高倍率</option><option value="g">前日比</option><option value="t">売買代金</option><option value="r5">5日騰落率</option><option value="r20">20日騰落率</option><option value="dd">高値からの下落率（浅い順）</option></select></div>
 <div><label>今日の新高値（期間）</label>
 <select id="hd"><option value="0">指定なし</option><option value="20">20日</option><option value="60">60日</option><option value="120">120日</option><option value="250" selected>250日（1年）</option></select></div>
 <div><label>出来高倍率（20日平均比）以上</label><input id="vr" type="number" inputmode="decimal" value="2"></div>
@@ -54,8 +64,6 @@ tr.pick td:first-child{font-weight:600}
 <div><label>25日線乖離% 以下</label><input id="m25max" type="number" inputmode="decimal" placeholder="例: 10"></div>
 <div><label>直近5日の値幅% 以上（TOB張り付き除外）</label><input id="w5" type="number" inputmode="decimal" value="2"></div>
 <div><label>業種</label><select id="sec"></select></div>
-<div><label>並び替え</label>
-<select id="sort"><option value="v">出来高倍率</option><option value="g">前日比</option><option value="t">売買代金</option><option value="r5">5日騰落率</option><option value="r20">20日騰落率</option><option value="dd">高値からの下落率（浅い順）</option></select></div>
 </div>
 <div class="row">
 <label><input class="mk" type="checkbox" value="プライム" checked>プライム</label>
@@ -63,10 +71,11 @@ tr.pick td:first-child{font-weight:600}
 <label><input class="mk" type="checkbox" value="グロース" checked>グロース</label>
 </div>
 <div id="cnt"></div>
-<div class="wrap"><table>
+<div class="wrap" id="tw"><table>
 <thead><tr><th>コード</th><th>銘柄</th><th>業種</th><th>終値</th><th>前日比</th><th>出来高倍</th><th>代金億</th><th>5日</th><th>20日</th><th>高値後日数</th><th>下落%</th><th>25乖離</th><th>5日値幅</th></tr></thead>
 <tbody id="body"></tbody></table></div>
-<div class="note">高値後日数＝選んだ種類の高値を最後に更新してからの営業日数（0なら今日）。下落%は250日高値からの距離。5日値幅＝直近5営業日の（最高値−最安値）÷終値。TOBで買付価格に張り付いた銘柄はほぼ0になります。TOB発表の直後は見分けられません。</div>
+<div class="cards" id="cards" hidden></div>
+<div class="note">チャートは直近約60営業日の終値。橙の縦線は決算・財務の開示日、右上の「予定」は決算発表予定日。IR・大量保有はまだ未対応です。高値後日数＝選んだ種類の高値を最後に更新してからの営業日数。5日値幅はTOB張り付きの除外用です。</div>
 </div>
 
 <div id="v2" hidden>
@@ -81,7 +90,7 @@ tr.pick td:first-child{font-weight:600}
 </div>
 
 <script>
-let D=[],SEC=[],SER={dates:[],data:{}},sel=[];
+let D=[],SEC=[],SER={dates:[],data:{}},sel=[],CH=null,LAST=[];
 const COL=["#e11d48","#2563eb","#16a34a","#d97706","#7c3aed","#0891b2","#db2777","#65a30d"];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -90,8 +99,14 @@ const ge=(v,m)=>m==null||(v!=null&&v>=m);
 const le=(v,m)=>m==null||(v!=null&&v<=m);
 const cls=v=>v>0?"up":v<0?"dn":"";
 const f=(v,d=1)=>v==null?"-":v.toFixed(d);
+const fd=d=>(+d.slice(5,7))+"/"+(+d.slice(8,10));
+const lab=s=>/Forecast/i.test(s)?"業績予想修正":/Dividend/i.test(s)?"配当予想修正":/Financial|Result/i.test(s)?"決算":s;
 function show(n){$("v1").hidden=n!==1;$("v2").hidden=n!==2;$("b1").className=n===1?"on":"";$("b2").className=n===2?"on":""}
 $("b1").onclick=()=>show(1);$("b2").onclick=()=>show(2);
+function loadCharts(){
+  if(CH)return Promise.resolve(CH);
+  return fetch("charts.json").then(r=>r.json()).then(j=>{CH=j;return j}).catch(()=>{CH={d:[],c:{},ev:{},up:{}};return CH});
+}
 fetch("data.json").then(r=>r.json()).then(j=>{
   D=j.rows;SEC=j.sectors||[];SER=j.series||SER;$("date").textContent=j.date;
   const secs=[...new Set(D.map(x=>x.s).filter(Boolean))].sort();
@@ -99,19 +114,75 @@ fetch("data.json").then(r=>r.json()).then(j=>{
   sel=[...SEC].sort((a,b)=>b.r20-a.r20).slice(0,5).map(x=>x.s);
   run();runSec();
 }).catch(e=>{$("cnt").textContent="データ読み込み失敗: "+e});
+function chartSvg(c,W,H,fs){
+  const v=CH.c[c],ds=CH.d;
+  if(!v||!ds.length)return "<div class='lg'>チャートデータなし</div>";
+  const n=v.length,vv=v.filter(x=>x!=null);
+  if(!vv.length)return "<div class='lg'>チャートデータなし</div>";
+  const mn=Math.min(...vv),mx=Math.max(...vv),P=20,T=16;
+  const X=i=>6+i*(W-12)/Math.max(n-1,1),Y=y=>H-P-(y-mn)*(H-P-T)/((mx-mn)||1);
+  let s='<svg viewBox="0 0 '+W+' '+H+'" width="100%" style="color:var(--mut)">';
+  for(let i=0;i<n;i++){
+    if(i===0||ds[i].slice(5,7)!==ds[i-1].slice(5,7)){
+      const x=X(i);
+      s+='<line x1="'+x+'" y1="'+T+'" x2="'+x+'" y2="'+(H-P)+'" stroke="currentColor" opacity=".25" stroke-dasharray="1 3"/>';
+      s+='<text x="'+x+'" y="'+(H-5)+'" font-size="'+fs+'" fill="currentColor" text-anchor="'+(x>W-34?"end":"start")+'">'+fd(ds[i])+'</text>';
+    }
+  }
+  const last=vv[vv.length-1],first=vv[0];
+  const pts=v.map((y,i)=>y==null?null:X(i).toFixed(1)+","+Y(y).toFixed(1)).filter(Boolean).join(" ");
+  s+='<polyline fill="none" stroke-width="1.8" style="stroke:var('+(last>=first?"--up":"--dn")+')" points="'+pts+'"/>';
+  (CH.ev[c]||[]).forEach(e=>{
+    const i=ds.findIndex(d=>d>=e[0]);if(i<0)return;
+    const x=X(i);
+    s+='<line x1="'+x+'" y1="'+T+'" x2="'+x+'" y2="'+(H-P)+'" stroke="#d97706" stroke-width="1.5" stroke-dasharray="3 2"/><circle cx="'+x+'" cy="'+(T-4)+'" r="3" fill="#d97706"/>';
+  });
+  const u=CH.up[c];
+  if(u&&u>ds[n-1])s+='<text x="'+(W-4)+'" y="'+(fs+1)+'" font-size="'+fs+'" fill="#d97706" text-anchor="end">決算予定 '+fd(u)+'</text>';
+  return s+"</svg>";
+}
+function evText(c,short){
+  const e=(CH.ev[c]||[]).slice().sort((a,b)=>a[0]<b[0]?1:-1),u=CH.up[c],t=[];
+  if(u)t.push("<span style='color:#d97706'>決算予定 "+fd(u)+"</span>");
+  (short?e.slice(0,2):e).forEach(r=>t.push(fd(r[0])+" "+esc(lab(r[1]))));
+  return "<div class='lg'>"+(t.length?t.join("<br>"):"期間内の開示なし")+"</div>";
+}
+function detail(c){
+  return "<div style='width:min(360px,calc(100vw - 24px));position:sticky;left:0'>"+chartSvg(c,360,170,11)+evText(c,false)+"</div>";
+}
+function card(x){
+  return "<div class='card'><div class='h'><a href='https://kabutan.jp/stock/?code="+esc(x.c)+"' target='_blank'>"+esc(x.c)+"</a><span class='"+cls(x.g)+"'>"+f(x.g)+"%</span></div><div class='nm'>"+esc(x.n)+"</div>"+chartSvg(x.c,170,100,10)+evText(x.c,true)+"</div>";
+}
 function run(){
   const hd=Number($("hd").value),vr=num("vr"),gmin=num("gmin"),gmax=num("gmax"),tmin=num("tmin"),r5=num("r5min"),w5=num("w5");
   const sk=$("sk").value,sd=num("sd"),dd=num("ddmax"),bu=num("bu"),sl=num("slmin"),xm=num("xmax"),m25=num("m25max");
   const mk=[...document.querySelectorAll(".mk:checked")].map(x=>x.value);
-  const sec=$("sec").value,key=$("sort").value,sk2="s"+sk;
+  const sec=$("sec").value,key=$("sort").value,sk2="s"+sk,cv=$("vw").value==="c";
   const a=D.filter(x=>x.h>=hd&&ge(x.v,vr)&&ge(x.g,gmin)&&le(x.g,gmax)&&ge(x.t,tmin)&&ge(x.r5,r5)&&ge(x.w5,w5)&&mk.includes(x.m)&&(!sec||x.s===sec)
     &&(sd==null||(x[sk2]!=null&&x[sk2]<=sd))&&(dd==null||(x.dd!=null&&x.dd>=-dd))&&ge(x.bu,bu)&&ge(x.sl,sl)
     &&(xm==null||(x.x25!=null&&x.x25<=xm))&&(m25==null||(x.m25!=null&&x.m25<=m25)));
   a.sort((p,q)=>(q[key]??-1e9)-(p[key]??-1e9));
-  $("cnt").textContent=a.length+"銘柄"+(a.length>200?"（上位200件を表示）":"");
+  LAST=a;
+  $("cnt").textContent=a.length+"銘柄"+(a.length>(cv?40:200)?"（上位"+(cv?40:200)+"件を表示）":"");
+  $("tw").hidden=cv;$("cards").hidden=!cv;
+  if(cv){
+    loadCharts().then(()=>{if(LAST===a)$("cards").innerHTML=a.slice(0,40).map(card).join("")});
+    return;
+  }
   $("body").innerHTML=a.slice(0,200).map(x=>
-    "<tr><td><a href='https://kabutan.jp/stock/?code="+esc(x.c)+"' target='_blank'>"+esc(x.c)+"</a></td><td>"+esc(x.n)+"</td><td>"+esc(x.s)+"</td><td>"+f(x.p,0)+"</td><td class='"+cls(x.g)+"'>"+f(x.g)+"%</td><td>"+f(x.v)+"</td><td>"+f(x.t)+"</td><td class='"+cls(x.r5)+"'>"+f(x.r5)+"%</td><td class='"+cls(x.r20)+"'>"+f(x.r20)+"%</td><td>"+(x[sk2]==null?"-":x[sk2])+"</td><td>"+f(x.dd)+"%</td><td>"+f(x.m25)+"%</td><td>"+f(x.w5)+"%</td></tr>").join("");
+    "<tr data-c='"+esc(x.c)+"'><td><a href='https://kabutan.jp/stock/?code="+esc(x.c)+"' target='_blank'>"+esc(x.c)+"</a></td><td>"+esc(x.n)+"</td><td>"+esc(x.s)+"</td><td>"+f(x.p,0)+"</td><td class='"+cls(x.g)+"'>"+f(x.g)+"%</td><td>"+f(x.v)+"</td><td>"+f(x.t)+"</td><td class='"+cls(x.r5)+"'>"+f(x.r5)+"%</td><td class='"+cls(x.r20)+"'>"+f(x.r20)+"%</td><td>"+(x[sk2]==null?"-":x[sk2])+"</td><td>"+f(x.dd)+"%</td><td>"+f(x.m25)+"%</td><td>"+f(x.w5)+"%</td></tr>").join("");
 }
+$("body").addEventListener("click",e=>{
+  if(e.target.closest("a"))return;
+  const tr=e.target.closest("tr[data-c]");if(!tr)return;
+  const nx=tr.nextElementSibling;
+  if(nx&&nx.classList.contains("dt")){nx.remove();return}
+  loadCharts().then(()=>{
+    const d=document.createElement("tr");d.className="dt";
+    d.innerHTML="<td colspan='13'>"+detail(tr.dataset.c)+"</td>";
+    tr.after(d);
+  });
+});
 function heat(v,mx){if(v==null)return"";const a=Math.min(Math.abs(v)/mx,1)*0.4;return v>=0?"background:rgba(192,57,43,"+a+")":"background:rgba(37,99,235,"+a+")"}
 function runSec(){
   const key=$("ssort").value;
