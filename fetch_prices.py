@@ -179,3 +179,114 @@ try:
     print("charts", len(closes), len(ev), len(up), flush=True)
 except Exception as e:
     print("charts failed", e, flush=True)
+
+try:
+    bt = pd.DataFrame(all_rows)[["Date", "Code", "AdjO", "AdjH", "AdjL", "AdjC", "AdjVo", "Va"]]
+    for c in ["AdjO", "AdjH", "AdjL", "AdjC", "AdjVo", "Va"]:
+        bt[c] = pd.to_numeric(bt[c], errors="coerce")
+    bt["Date"] = pd.to_datetime(bt["Date"])
+    bt = bt.drop_duplicates(["Date", "Code"])
+
+    def P(col):
+        return bt.pivot(index="Date", columns="Code", values=col).sort_index()
+
+    bC = P("AdjC")
+    bO, bH, bL, bV, bA = [P(c).reindex_like(bC) for c in ["AdjO", "AdjH", "AdjL", "AdjVo", "Va"]]
+    prevH = bH.shift(1)
+    hi20 = prevH.rolling(20, min_periods=15).max()
+    hi60 = prevH.rolling(60, min_periods=40).max()
+    tov = bA.shift(1).rolling(20, min_periods=15).mean() / 1e8
+    vr = bV / bV.shift(1).rolling(20, min_periods=15).mean()
+    chg = (bC / bC.shift(1) - 1) * 100
+    m25 = (bC / bC.rolling(25, min_periods=20).mean() - 1) * 100
+    entry = bO.shift(-1)
+    locked = (entry == bH.shift(-1)) & (bH.shift(-1) == bL.shift(-1)) & (entry > bC * 1.03)
+    ok = entry.notna() & ~locked & (tov >= 1.0)
+    ev = (bH >= hi20) & ok
+    ks = [1, 3, 5, 10, 20]
+    rets = {k: (bC.shift(-k) / entry - 1) * 100 for k in ks}
+
+    def flat(x):
+        return x.to_numpy().ravel()
+
+    n = bC.shape[1]
+    mask = flat(ev).astype(bool)
+    E = pd.DataFrame({
+        "date": np.repeat(bC.index.to_numpy(), n)[mask],
+        "vr": flat(vr)[mask], "chg": flat(chg)[mask],
+        "m25": flat(m25)[mask], "tov": flat(tov)[mask],
+        "h60": flat(bH >= hi60)[mask].astype(bool),
+    })
+    for k in ks:
+        E["r%d" % k] = flat(rets[k])[mask]
+    okm = flat(ok).astype(bool)
+    base = {k: flat(rets[k])[okm] for k in ks}
+
+    def st(v):
+        v = np.asarray(v, dtype=float)
+        v = v[~np.isnan(v)]
+        if len(v) < 30:
+            return None
+        return len(v), (v > 0).mean() * 100, v.mean(), float(np.median(v)), float(np.quantile(v, 0.1))
+
+    def line(name, v5, v10):
+        a, b = st(v5), st(v10)
+        if a is None:
+            return None
+        s = "| %s | %d | %.0f%% | %+.2f | %+.2f | " % (name, a[0], a[1], a[2], a[3])
+        s += ("%.0f%% | %+.2f | %+.2f |" % (b[1], b[2], b[3])) if b else "- | - | - |"
+        return s
+
+    HEAD = ["| 区分 | 件数 | 5日勝率 | 5日平均% | 5日中央値% | 10日勝率 | 10日平均% | 10日中央値% |",
+            "|---|---|---|---|---|---|---|---|"]
+    ud = np.sort(E["date"].unique())
+    mid = ud[len(ud) // 2]
+    L = ["# 検証：20日高値を更新した銘柄のその後", "",
+         "- 期間: %s 〜 %s（イベント %d 件）" % (pd.Timestamp(ud[0]).date(), pd.Timestamp(ud[-1]).date(), len(E)),
+         "- 条件: その日に20日高値を更新（直近20日平均売買代金1億円以上）",
+         "- 買い: 翌営業日の寄り付き。売り: 買った日から数えて◯日後の引け",
+         "- 寄りからストップ高張り付きで買えない日は除外。手数料・金利は未考慮",
+         "- 勝率は、プラスで終わった割合。中央値が極端な値の影響を受けにくい",
+         "- 市場平均は、同じ期間・同じ流動性の全銘柄を毎日買った場合",
+         "", "## 保有日数ごとの成績", "",
+         "| 保有日数 | 件数 | 勝率 | 平均% | 中央値% | 下位10%点 | 市場平均% | 平均の差 |",
+         "|---|---|---|---|---|---|---|---|"]
+    for k in ks:
+        a = st(E["r%d" % k])
+        b = base[k][~np.isnan(base[k])]
+        if a:
+            L.append("| %d日 | %d | %.0f%% | %+.2f | %+.2f | %+.2f | %+.2f | %+.2f |" % (
+                k, a[0], a[1], a[2], a[3], a[4], b.mean(), a[2] - b.mean()))
+    L += ["", "## 全体と市場平均", ""] + HEAD
+    L.append(line("20日高値の翌日買い", E["r5"], E["r10"]))
+    L.append(line("市場平均（全銘柄）", base[5], base[10]))
+    L += ["", "## 前半と後半（同じ傾向が続くかの確認）", ""] + HEAD
+    for nm, g in [("前半", E[E["date"] < mid]), ("後半", E[E["date"] >= mid])]:
+        L.append(line(nm, g["r5"], g["r10"]))
+
+    groups = [
+        ("出来高倍率", "vr", [(0, 1, "1倍未満"), (1, 2, "1〜2倍"), (2, 3, "2〜3倍"), (3, 1e9, "3倍以上")]),
+        ("当日の前日比%", "chg", [(-100, 0, "マイナス"), (0, 3, "0〜3%"), (3, 7, "3〜7%"), (7, 1e9, "7%以上")]),
+        ("25日線からの乖離%", "m25", [(-100, 5, "5%未満"), (5, 10, "5〜10%"), (10, 20, "10〜20%"), (20, 1e9, "20%以上")]),
+        ("売買代金（億・20日平均）", "tov", [(1, 3, "1〜3億"), (3, 10, "3〜10億"), (10, 1e9, "10億以上")]),
+    ]
+    for title, col, bins in groups:
+        L += ["", "## " + title + "別", ""] + HEAD
+        for lo, hi, nm in bins:
+            g = E[(E[col] >= lo) & (E[col] < hi)]
+            L.append(line(nm, g["r5"], g["r10"]))
+    L += ["", "## 60日高値も同時に更新したか", ""] + HEAD
+    L.append(line("同時に更新", E[E["h60"]]["r5"], E[E["h60"]]["r10"]))
+    L.append(line("20日高値のみ", E[~E["h60"]]["r5"], E[~E["h60"]]["r10"]))
+    L += ["", "## 組み合わせの例", ""] + HEAD
+    combos = [
+        ("出来高2倍以上 かつ 前日比3%以上", (E["vr"] >= 2) & (E["chg"] >= 3)),
+        ("上記 かつ 25日線乖離10%未満", (E["vr"] >= 2) & (E["chg"] >= 3) & (E["m25"] < 10)),
+        ("出来高2倍未満 かつ 前日比3%未満", (E["vr"] < 2) & (E["chg"] < 3)),
+    ]
+    for nm, m_ in combos:
+        L.append(line(nm, E[m_]["r5"], E[m_]["r10"]))
+    open("backtest.md", "w", encoding="utf-8").write("\n".join(x for x in L if x is not None))
+    print("backtest done", len(E), flush=True)
+except Exception as e:
+    print("backtest failed", e, flush=True)
