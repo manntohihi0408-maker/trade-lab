@@ -290,3 +290,94 @@ try:
     print("backtest done", len(E), flush=True)
 except Exception as e:
     print("backtest failed", e, flush=True)
+
+try:
+    FIN2 = "https://api.jquants.com/v2/fins/summary"
+    disc = {}
+    for day in bC.index:
+        rows = fetch_all(FIN2, {"date": day.strftime("%Y%m%d")})
+        for r in rows:
+            disc.setdefault(str(r.get("Code", ""))[:4], set()).add(day)
+        print("fin", day.date(), len(rows), flush=True)
+    col4 = [c[:4] for c in bC.columns]
+    Dm = pd.DataFrame(False, index=bC.index, columns=sorted(set(col4)))
+    for code, days in disc.items():
+        if code in Dm.columns:
+            Dm.loc[list(days), code] = True
+    Dm = Dm.reindex(columns=col4)
+    Dm.columns = bC.columns
+    idx = pd.Series(np.arange(len(bC)), index=bC.index)
+    pos = pd.DataFrame(np.arange(len(bC))[:, None] * np.ones((1, n)),
+                       index=bC.index, columns=bC.columns).where(Dm)
+    dsince = pos.ffill().rsub(idx, axis=0)
+
+    msec = master.drop_duplicates("Code").set_index("Code")["S33Nm"]
+    sser = pd.Series([msec.get(c) for c in bC.columns], index=bC.columns).fillna("__none__")
+    keep = (tov.iloc[-1] >= 0.3) & (sser != "__none__")
+
+    def secmean(x):
+        return x.loc[:, keep].T.groupby(sser[keep]).mean().T
+
+    sec20 = secmean(bC / bC.shift(20) - 1) * 100
+    sec5 = secmean(bC / bC.shift(5) - 1) * 100
+    vsum = bA.loc[:, keep].T.groupby(sser[keep]).sum().T
+    secva = vsum.rolling(5).mean() / vsum.shift(5).rolling(20).mean()
+    secrk = sec20.rank(axis=1, pct=True)
+
+    def tostock(x):
+        return x.reindex(columns=list(sser.values)).to_numpy().ravel()
+
+    E2 = pd.DataFrame({
+        "date": np.repeat(bC.index.to_numpy(), n)[mask],
+        "r5": flat(rets[5])[mask], "r10": flat(rets[10])[mask],
+        "ds": flat(dsince)[mask],
+        "s20": tostock(sec20)[mask], "s5": tostock(sec5)[mask],
+        "rk": tostock(secrk)[mask], "sv": tostock(secva)[mask],
+    })
+    ds, s20, s5, rk, sv = E2["ds"], E2["s20"], E2["s5"], E2["rk"], E2["sv"]
+    allm = pd.Series(True, index=E2.index)
+    e5 = ds <= 5
+    e20 = ds <= 20
+    p20 = s20 > 0
+    p520 = (s5 > 0) & (s20 > 0)
+    top = rk >= 2 / 3
+    mid3 = (rk >= 1 / 3) & (rk < 2 / 3)
+    bot = rk < 1 / 3
+    vup = (sv > 1) & p20
+
+    sets_a = [("決算から0〜5営業日", e5), ("決算から6〜20営業日", (ds > 5) & (ds <= 20)),
+              ("決算から21営業日以上・不明", ~e20)]
+    sets_b = [("業種20日プラス", p20), ("業種20日マイナス", s20 <= 0),
+              ("業種5日・20日ともプラス", p520), ("業種20日 上位1/3", top),
+              ("業種20日 中位1/3", mid3), ("業種20日 下位1/3", bot),
+              ("業種の売買代金増 かつ 20日プラス", vup)]
+    sets_c = [("決算20営業日以内 × 業種20日プラス", e20 & p20),
+              ("決算5営業日以内 × 業種20日プラス", e5 & p20),
+              ("決算20営業日以内 × 業種20日 上位1/3", e20 & top),
+              ("決算5営業日以内 × 業種20日 上位1/3", e5 & top),
+              ("決算20営業日以内 × 業種5日・20日ともプラス", e20 & p520)]
+    first = E2["date"] < mid
+
+    L2 = ["# 検証2：決算の直後・業種の資金フローで絞ると", "",
+          "- 前回と同じ: 20日高値を更新した日の翌営業日寄りで買い、5日後・10日後の引けで売り",
+          "- 決算＝財務情報の開示（業績予想の修正などを含む可能性があります）",
+          "- 業種＝東証33業種。業種の騰落率は、売買代金0.3億円以上の銘柄の単純平均",
+          "- 比較用に、全体と市場平均の行も入れています",
+          "", "## 比較用", ""] + HEAD
+    L2.append(line("20日高値の翌日買い（全体）", E2["r5"], E2["r10"]))
+    L2.append(line("市場平均（全銘柄）", base[5], base[10]))
+    for title, sets in [("決算からの日数別", sets_a), ("業種の資金フロー別", sets_b),
+                        ("組み合わせ", sets_c)]:
+        L2 += ["", "## " + title, ""] + HEAD
+        for nm, c_ in sets:
+            g = E2[c_]
+            L2.append(line(nm, g["r5"], g["r10"]))
+    L2 += ["", "## 前半と後半（同じ傾向が続くかの確認）", ""] + HEAD
+    for nm, c_ in [("全体", allm)] + sets_c:
+        L2.append(line(nm + "【前半】", E2[c_ & first]["r5"], E2[c_ & first]["r10"]))
+        L2.append(line(nm + "【後半】", E2[c_ & ~first]["r5"], E2[c_ & ~first]["r10"]))
+    open("backtest2.md", "w", encoding="utf-8").write(
+        "\n".join(x for x in L2 if x is not None))
+    print("backtest2 done", len(E2), flush=True)
+except Exception as e:
+    print("backtest2 failed", e, flush=True)
