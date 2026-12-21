@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>裁量トレード・ラボ</title>
+<style>
+:root{--bg:#fff;--fg:#111;--bd:#ddd}
+@media(prefers-color-scheme:dark){:root{--bg:#111;--fg:#eee;--bd:#333}}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:15px -apple-system,sans-serif}
+#tb{position:sticky;top:0;z-index:5;display:flex;gap:6px;padding:8px 10px;background:var(--bg);border-bottom:1px solid var(--bd)}
+#tb button{font-size:15px;padding:8px 14px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--fg)}
+#tb button.on{background:#2563eb;color:#fff;border-color:#2563eb}
+iframe{width:100%;border:0;display:block;height:700px}
+iframe[hidden]{display:none}
+</style></head><body>
+<div id="tb"><button id="t1" class="on">スクリーナー</button><button id="t2">資金フロー（日本・米国）</button></div>
+<iframe id="f1" hidden></iframe>
+<iframe id="f2" hidden></iframe>
+<script>
+var $=function(i){return document.getElementById(i)};
+function lsGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+
+function keep(doc,ns){
+ var KEY="keep_"+ns,st={},touched={},done={};
+ try{st=JSON.parse(lsGet(KEY))||{}}catch(e){}
+ function isCk(el){return el.type=="checkbox"||el.type=="radio"}
+ function ctrls(){return Array.prototype.filter.call(doc.querySelectorAll("input,select,textarea"),function(e){return["button","submit","file","hidden","reset"].indexOf(e.type)<0})}
+ function key(el,i){
+  if(el.id)return"#"+el.id;
+  var lb=el.closest("label")||el.parentElement,tx=lb?lb.textContent.replace(/\s+/g,"").slice(0,20):"";
+  return(el.name||el.type)+"|"+(isCk(el)?(el.value+"|"+tx):(tx||i));
+ }
+ function val(el){return isCk(el)?el.checked:el.value}
+ function put(el,v){
+  if(isCk(el)){if(el.checked!==v)el.checked=v;return true}
+  if(el.tagName=="SELECT"&&!Array.prototype.some.call(el.options,function(o){return o.value===v}))return false;
+  if(el.value!==v)el.value=v;return true;
+ }
+ function fire(el){["input","change"].forEach(function(n){try{el.dispatchEvent(new doc.defaultView.Event(n,{bubbles:true}))}catch(e){}})}
+ function restore(){
+  var ch=[];
+  ctrls().forEach(function(el,i){
+   var k=key(el,i);
+   if(done[k]||touched[k]||!(k in st))return;
+   var before=val(el);
+   if(put(el,st[k])){done[k]=1;if(val(el)!==before)ch.push(el)}
+  });
+  ch.forEach(fire);
+ }
+ function snap(){
+  ctrls().forEach(function(el,i){var k=key(el,i);if(!(k in st)||done[k]||touched[k])st[k]=val(el)});
+  lsSet(KEY,JSON.stringify(st));
+ }
+ function onEv(e){
+  var el=e.target;
+  if(!e.isTrusted||!el||!el.matches||!el.matches("input,select,textarea"))return;
+  var L=ctrls(),i=L.indexOf(el);if(i<0)return;
+  touched[key(el,i)]=1;
+  if(el.type=="radio"&&el.name){L.forEach(function(o,j){if(o.type=="radio"&&o.name==el.name)touched[key(o,j)]=1})}
+  snap();
+ }
+ doc.addEventListener("input",onEv,true);
+ doc.addEventListener("change",onEv,true);
+ restore();
+ var n=0,t=setInterval(function(){restore();if(++n>30)clearInterval(t)},700);
+}
+
+function init1(f){
+ var w=f.contentWindow,d=f.contentDocument;
+ keep(d,"scr");
+ var t=0,iv=setInterval(function(){
+  try{
+   var b1=d.getElementById("b1"),b2=d.getElementById("b2");
+   if(b1)b1.style.display="none";
+   if(b2)b2.style.display="none";
+   if(w.show)w.show(1);
+  }catch(e){}
+  if(++t>5)clearInterval(iv);
+ },400);
+}
+function init2(f){
+ var w=f.contentWindow,d=f.contentDocument;
+ keep(d,"sec");
+ try{var a=d.querySelector('a[href="index.html"]');if(a)a.style.display="none"}catch(e){}
+ ["tj","tu"].forEach(function(id){
+  var b=d.getElementById(id);
+  if(b)b.addEventListener("click",function(e){if(e.isTrusted)lsSet("sec_mkt",id=="tu"?"us":"jp")});
+ });
+ if(lsGet("sec_mkt")=="us"){
+  var n=0,iv=setInterval(function(){
+   try{if(w.D&&w.D.us){d.getElementById("tu").click();clearInterval(iv)}}catch(e){}
+   if(++n>40)clearInterval(iv);
+  },300);
+ }
+}
+function load(f,src,fn){f.onload=function(){try{fn(f)}catch(e){}};f.src=src}
+load($("f1"),"index.html",init1);
+load($("f2"),"sectors.html",init2);
+
+setInterval(function(){
+ ["f1","f2"].forEach(function(id){
+  var f=$(id);if(f.hidden)return;
+  try{
+   var h=Math.ceil(f.contentDocument.body.getBoundingClientRect().height)+24;
+   if(h>100&&Math.abs(h-f.offsetHeight)>3)f.style.height=h+"px";
+  }catch(e){}
+ });
+},400);
+
+function tab(n,save){
+ $("f1").hidden=n!=1;$("f2").hidden=n!=2;
+ $("t1").className=n==1?"on":"";$("t2").className=n==2?"on":"";
+ if(save)lsSet("app_tab",n);
+ window.scrollTo(0,0);
+}
+$("t1").onclick=function(){tab(1,1)};
+$("t2").onclick=function(){tab(2,1)};
+tab(+lsGet("app_tab")||1,0);
+</script></body></html>
