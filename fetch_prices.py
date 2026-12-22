@@ -474,3 +474,43 @@ try:
     print("backtest2 done", len(E2), flush=True)
 except Exception as e:
     print("backtest2 retry failed", e, flush=True)
+
+try:
+    import traceback
+    US = [("XLK", "情報技術"), ("XLF", "金融"), ("XLE", "エネルギー"), ("XLV", "ヘルスケア"),
+          ("XLY", "一般消費財"), ("XLP", "生活必需品"), ("XLI", "資本財"), ("XLB", "素材"),
+          ("XLU", "公益"), ("XLRE", "不動産"), ("XLC", "通信"), ("SMH", "半導体"),
+          ("SPY", "S&P500"), ("QQQ", "ナスダック100")]
+    ser = {}
+    for sym, nm in US:
+        for _try in range(3):
+            try:
+                r = requests.get("https://query1.finance.yahoo.com/v8/finance/chart/%s" % sym,
+                                 params={"range": "1y", "interval": "1d"},
+                                 headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+                if r.status_code != 200:
+                    print("us status", sym, r.status_code, flush=True)
+                    time.sleep(3)
+                    continue
+                res = r.json()["chart"]["result"][0]
+                ts = res["timestamp"]
+                adj = (res["indicators"].get("adjclose") or [{}])[0].get("adjclose") \
+                    or res["indicators"]["quote"][0]["close"]
+                s_ = pd.Series(adj, index=pd.to_datetime(ts, unit="s").normalize(), dtype=float)
+                ser[sym] = s_[~s_.index.duplicated(keep="last")]
+                break
+            except Exception as e:
+                print("us fail", sym, e, flush=True)
+                time.sleep(3)
+        time.sleep(1)
+    dfu = pd.DataFrame(ser).sort_index().ffill().dropna(how="all").tail(250)
+    names = dict(US)
+    outu = {"d": [d_.strftime("%Y-%m-%d") for d_ in dfu.index], "s": {}}
+    for sym in dfu.columns:
+        outu["s"][sym] = {"n": names[sym],
+                          "c": [None if pd.isna(x) else round(float(x), 2) for x in dfu[sym]]}
+    json.dump(outu, open("us.json", "w", encoding="utf-8"), ensure_ascii=False)
+    print("us ok", len(ser), len(dfu), flush=True)
+except Exception as e:
+    print("us failed", e, flush=True)
+    print(traceback.format_exc()[-500:], flush=True)
